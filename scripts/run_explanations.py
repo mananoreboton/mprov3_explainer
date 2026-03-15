@@ -4,8 +4,9 @@ Run explainer(s) on the trained GINE: load model and dataset from gnn_gine_mprov
 generate graph-level explanations, compute fidelity (and AUROC when ground truth is available).
 Outputs go to results/explanations/<timestamp>/<explainer>/.
 Usage:
-  uv run python scripts/run_explanations.py [--explainer GNNExplainer]
-  uv run python scripts/run_explanations.py --explainers GNNExplainer
+  uv run python scripts/run_explanations.py
+  uv run python scripts/run_explanations.py --explainer GNNExplainer
+  uv run python scripts/run_explanations.py --explainers GNNExplainer SubgraphX
   uv run python scripts/run_explanations.py [--results_root ...] [--data_root ...] [--max_graphs 10]
 """
 
@@ -26,7 +27,7 @@ if _GNN_PROJECT_ROOT.exists() and str(_GNN_PROJECT_ROOT) not in sys.path:
 import torch
 
 from mprov3_explainer import (
-    DEFAULT_EXPLAINER,
+    AVAILABLE_EXPLAINERS,
     aggregate_fidelity,
     explanations_run_dir,
     get_device,
@@ -45,15 +46,15 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--explainer",
         type=str,
-        default=DEFAULT_EXPLAINER,
-        help=f"Explainer to run (default: {DEFAULT_EXPLAINER}). Ignored if --explainers is set.",
+        default=None,
+        help="Single explainer to run. Ignored if --explainers is set.",
     )
     parser.add_argument(
         "--explainers",
         type=str,
         nargs="*",
         default=None,
-        help="List of explainers to run (overrides --explainer).",
+        help=f"Explainers to run (default: all: {AVAILABLE_EXPLAINERS}).",
     )
     parser.add_argument(
         "--results_root",
@@ -137,18 +138,24 @@ def _parse_args() -> argparse.Namespace:
         action="store_true",
         help="Report mean fidelity only over valid instances (after preprocessing filters).",
     )
-    # SubgraphX
+    # SubgraphX (DIG) options
     parser.add_argument(
         "--subgraphx_rollout",
         type=int,
-        default=20,
-        help="SubgraphX MCTS rollouts (default: 20).",
+        default=10,
+        help="SubgraphX: MCTS rollouts per graph (default: 10).",
     )
     parser.add_argument(
         "--subgraphx_max_nodes",
         type=int,
-        default=5,
-        help="SubgraphX max nodes in explanation subgraph (default: 5).",
+        default=10,
+        help="SubgraphX: max nodes in explanation subgraph (default: 10).",
+    )
+    parser.add_argument(
+        "--subgraphx_sample_num",
+        type=int,
+        default=100,
+        help="SubgraphX: Monte Carlo samples for Shapley (default: 100). Lower is faster, noisier.",
     )
     return parser.parse_args()
 
@@ -160,7 +167,11 @@ def _get_graph_id(data, index: int) -> str:
 def main() -> None:
     args = _parse_args()
 
-    explainer_names = args.explainers if args.explainers else [args.explainer]
+    explainer_names = (
+        args.explainers
+        if args.explainers
+        else ([args.explainer] if args.explainer is not None else AVAILABLE_EXPLAINERS)
+    )
     for name in explainer_names:
         validate_explainer(name)
 
@@ -225,10 +236,10 @@ def main() -> None:
 
     explainer_kwargs = {
         "num_classes": args.num_classes,
+        "subgraphx_rollout": args.subgraphx_rollout,
+        "subgraphx_max_nodes": args.subgraphx_max_nodes,
+        "subgraphx_sample_num": args.subgraphx_sample_num,
     }
-    if "SubgraphX" in explainer_names:
-        explainer_kwargs["rollout"] = args.subgraphx_rollout
-        explainer_kwargs["max_nodes"] = args.subgraphx_max_nodes
 
     for explainer_name in explainer_names:
         print(f"\n--- {explainer_name} ---")

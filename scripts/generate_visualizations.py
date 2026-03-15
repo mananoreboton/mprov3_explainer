@@ -6,8 +6,9 @@ write index.html and graphs under results/visualizations/<new_timestamp>/<explai
 
 If --timestamp is not passed, uses the latest explanation run folder.
 Usage:
-  uv run python scripts/generate_visualizations.py [--explainer GNNExplainer]
-  uv run python scripts/generate_visualizations.py --explainers GNNExplainer [--timestamp 2026-03-15_133711]
+  uv run python scripts/generate_visualizations.py
+  uv run python scripts/generate_visualizations.py --explainer GNNExplainer
+  uv run python scripts/generate_visualizations.py --explainers GNNExplainer SubgraphX [--timestamp 2026-03-15_133711]
 """
 
 from __future__ import annotations
@@ -24,7 +25,7 @@ if _GNN_PROJECT_ROOT.exists() and str(_GNN_PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(_GNN_PROJECT_ROOT))
 
 from mprov3_explainer import (
-    DEFAULT_EXPLAINER,
+    AVAILABLE_EXPLAINERS,
     explanations_run_dir,
     run_timestamp,
     validate_explainer,
@@ -41,15 +42,15 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--explainer",
         type=str,
-        default=DEFAULT_EXPLAINER,
-        help=f"Explainer to visualize (default: {DEFAULT_EXPLAINER}). Ignored if --explainers is set.",
+        default=None,
+        help="Single explainer to visualize. Ignored if --explainers is set.",
     )
     parser.add_argument(
         "--explainers",
         type=str,
         nargs="*",
         default=None,
-        help="List of explainers to visualize (overrides --explainer).",
+        help=f"Explainers to visualize (default: all: {AVAILABLE_EXPLAINERS}).",
     )
     parser.add_argument(
         "--timestamp",
@@ -75,7 +76,11 @@ def _parse_args() -> argparse.Namespace:
 def main() -> None:
     args = _parse_args()
 
-    explainer_names = args.explainers if args.explainers else [args.explainer]
+    explainer_names = (
+        args.explainers
+        if args.explainers
+        else ([args.explainer] if args.explainer is not None else AVAILABLE_EXPLAINERS)
+    )
     for name in explainer_names:
         validate_explainer(name)
 

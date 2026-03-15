@@ -5,114 +5,202 @@ Output paths use <timestamp>/<explainer_name>/ under results/explanations and re
 
 from __future__ import annotations
 
-from typing import Any, Callable, Dict, List
+from typing import Any, Callable, Dict, Optional
 
 import torch
 from torch_geometric.explain import Explainer, Explanation
 from torch_geometric.explain.algorithm import GNNExplainer
+from torch_geometric.explain.algorithm.utils import clear_masks, set_masks
+from torch_geometric.explain.config import (
+    ExplanationType,
+    ModelConfig,
+    ModelMode,
+    ModelReturnType,
+    ModelTaskLevel,
+)
 
 AVAILABLE_EXPLAINERS: list[str] = ["GNNExplainer", "SubgraphX"]
-DEFAULT_EXPLAINER = "GNNExplainer"
+
+
+# ---------------------------------------------------------------------------
+# SubgraphX (DIG): model adapter and wrapper
+# ---------------------------------------------------------------------------
 
 
 class _GINEAdapterForDIG(torch.nn.Module):
-    """Adapter so DIG SubgraphX (which calls model(x, edge_index)) can use GINE (x, edge_index, batch, edge_attr)."""
+    """Wraps GINE so DIG can call model(x, edge_index) or model(data=...)."""
 
     def __init__(self, model: torch.nn.Module):
         super().__init__()
         self._model = model
-        self._batch: torch.Tensor | None = None
-        self._edge_attr: torch.Tensor | None = None
 
-    def set_context(self, batch: torch.Tensor, edge_attr: torch.Tensor | None) -> None:
-        self._batch = batch
-        self._edge_attr = edge_attr
+    def forward(
+        self,
+        x: Optional[torch.Tensor] = None,
+        edge_index: Optional[torch.Tensor] = None,
+        batch: Optional[torch.Tensor] = None,
+        edge_attr: Optional[torch.Tensor] = None,
+        data: Optional[Any] = None,
+    ) -> torch.Tensor:
+        if data is not None:
+            if hasattr(data, "to"):
+                data = data.to(next(self._model.parameters()).device)
+            x = data.x
+            edge_index = data.edge_index
+            batch = getattr(data, "batch", None)
+            edge_attr = getattr(data, "edge_attr", None)
+        if batch is None and x is not None:
+            batch = torch.zeros(x.size(0), dtype=torch.long, device=x.device)
+        if edge_attr is None and edge_index is not None:
+            edge_dim = getattr(self._model, "edge_dim", 1)
+            edge_attr = torch.zeros(
+                edge_index.size(1), edge_dim, device=x.device, dtype=torch.float32
+            )
+        return self._model(x, edge_index, batch, edge_attr)
 
-    def forward(self, x: torch.Tensor, edge_index: torch.Tensor) -> torch.Tensor:
-        if self._batch is None:
-            self._batch = torch.zeros(x.size(0), dtype=torch.long, device=x.device)
-        return self._model(x, edge_index, self._batch, self._edge_attr)
 
-
-def _find_closest_result(results: List[Dict[str, Any]], max_nodes: int) -> Dict[str, Any] | None:
-    """From DIG-style list of result dicts (coalition, P), return best with len(coalition) <= max_nodes."""
-    if not results:
-        return None
-    sorted_results = sorted(results, key=lambda r: len(r.get("coalition", [])))
+def _find_closest_from_dicts(
+    results: list[dict], max_nodes: int
+) -> dict:
+    """Pick the best result from DIG serialized dicts (coalition, P). Same logic as find_closest_node_result."""
+    sorted_results = sorted(results, key=lambda d: len(d["coalition"]))
     best = sorted_results[0]
-    for r in sorted_results:
-        if len(r.get("coalition", [])) <= max_nodes and r.get("P", 0) > best.get("P", 0):
-            best = r
+    for d in sorted_results:
+        if len(d["coalition"]) <= max_nodes and d["P"] > best["P"]:
+            best = d
     return best
 
 
-def _coalition_to_edge_mask(
-    edge_index: torch.Tensor,
-    coalition: List[int],
-    device: torch.device,
-) -> torch.Tensor:
-    """Binary edge mask: 1.0 if both endpoints in coalition else 0.0."""
-    if not coalition:
-        return torch.zeros(edge_index.size(1), device=device, dtype=torch.float32)
-    coalition_t = torch.tensor(coalition, device=device, dtype=torch.long)
-    row, col = edge_index[0], edge_index[1]
-    num_nodes = max(edge_index.max().item(), coalition_t.max().item()) + 1
-    in_coalition = torch.zeros(num_nodes, device=device, dtype=torch.bool)
-    in_coalition[coalition_t] = True
-    mask = (in_coalition[row] & in_coalition[col]).float()
-    return mask
-
-
 class _SubgraphXWrapper:
-    """Callable that runs DIG SubgraphX and returns PyG Explanation (edge_mask from coalition)."""
+    """Wrapper so SubgraphX (DIG) fits the pipeline: callable returning Explanation with edge_mask; quacks like PyG Explainer for fidelity()."""
 
     def __init__(
         self,
         dig_subgraphx: Any,
-        adapter: _GINEAdapterForDIG,
-        original_model: torch.nn.Module,
-        max_nodes: int,
+        model: torch.nn.Module,
+        num_classes: int,
+        max_nodes: int = 10,
     ):
-        self._dig = dig_subgraphx
-        self._adapter = adapter
-        self.model = original_model  # For PyG fidelity
+        self._subgraphx = dig_subgraphx
+        self.model = model
+        self._num_classes = num_classes
         self._max_nodes = max_nodes
+        self.model_config = ModelConfig(
+            mode=ModelMode.multiclass_classification,
+            task_level=ModelTaskLevel.graph,
+            return_type=ModelReturnType.raw,
+        )
+        self.explanation_type = ExplanationType.model
+
+    @torch.no_grad()
+    def get_prediction(self, x: torch.Tensor, edge_index: torch.Tensor, **kwargs: Any) -> torch.Tensor:
+        batch = kwargs.get("batch")
+        edge_attr = kwargs.get("edge_attr")
+        if batch is None and x is not None:
+            batch = torch.zeros(x.size(0), dtype=torch.long, device=x.device)
+        return self.model(x, edge_index, batch, edge_attr)
+
+    def get_target(self, prediction: torch.Tensor) -> torch.Tensor:
+        return prediction.argmax(dim=-1)
+
+    def get_masked_prediction(
+        self,
+        x: torch.Tensor,
+        edge_index: torch.Tensor,
+        node_mask: Optional[torch.Tensor] = None,
+        edge_mask: Optional[torch.Tensor] = None,
+        **kwargs: Any,
+    ) -> torch.Tensor:
+        if edge_mask is not None:
+            set_masks(self.model, edge_mask, edge_index, apply_sigmoid=False)
+        out = self.get_prediction(x, edge_index, **kwargs)
+        if edge_mask is not None:
+            clear_masks(self.model)
+        return out
 
     def __call__(
         self,
         x: torch.Tensor,
         edge_index: torch.Tensor,
-        *,
-        batch: torch.Tensor | None = None,
-        edge_attr: torch.Tensor | None = None,
+        batch: Optional[torch.Tensor] = None,
+        edge_attr: Optional[torch.Tensor] = None,
     ) -> Explanation:
-        device = x.device
+        from dig.xgraph.method.subgraphx import find_closest_node_result
+
         if batch is None:
-            batch = torch.zeros(x.size(0), dtype=torch.long, device=device)
-        self._adapter.set_context(batch, edge_attr)
+            batch = torch.zeros(x.size(0), dtype=torch.long, device=x.device)
+        with torch.no_grad():
+            logits = self.model(x, edge_index, batch, edge_attr)
+        pred_class = int(logits.argmax(dim=-1).squeeze().item())
 
-        pred_class = int(
-            self.model(x, edge_index, batch, edge_attr).argmax(dim=-1).squeeze().item()
-        )
-        _, explanation_results, _ = self._dig(x, edge_index, max_nodes=self._max_nodes)
-
-        if pred_class >= len(explanation_results):
-            pred_class = 0
-        class_results = explanation_results[pred_class]
-        if not isinstance(class_results, list):
-            class_results = [class_results]
-        result_dict = _find_closest_result(class_results, self._max_nodes)
-        if result_dict is None:
-            edge_mask = torch.zeros(edge_index.size(1), device=device, dtype=torch.float32)
+        _, explanation_results, _ = self._subgraphx(x, edge_index, max_nodes=self._max_nodes)
+        if pred_class >= len(explanation_results) or not explanation_results[pred_class]:
+            edge_mask = torch.zeros(edge_index.size(1), device=x.device, dtype=torch.float32)
         else:
-            coalition = result_dict.get("coalition", [])
-            edge_mask = _coalition_to_edge_mask(edge_index, coalition, device)
+            results_for_class = explanation_results[pred_class]
+            # DIG may return list of dicts (from write_from_MCTSNode_list) instead of MCTSNode objects
+            if results_for_class and isinstance(results_for_class[0], dict):
+                result_node = _find_closest_from_dicts(results_for_class, self._max_nodes)
+                coalition_set = set(result_node["coalition"])
+            else:
+                result_node = find_closest_node_result(
+                    results_for_class, max_nodes=self._max_nodes
+                )
+                coalition_set = set(result_node.coalition)
+            device = edge_index.device
+            row_in = torch.tensor(
+                [int(i) in coalition_set for i in edge_index[0].tolist()],
+                device=device,
+                dtype=torch.bool,
+            )
+            col_in = torch.tensor(
+                [int(i) in coalition_set for i in edge_index[1].tolist()],
+                device=device,
+                dtype=torch.bool,
+            )
+            edge_mask = (row_in & col_in).float()
 
-        return Explanation(
-            x=x,
-            edge_index=edge_index,
-            edge_mask=edge_mask,
-        )
+        # Build Explanation so PyG fidelity(explainer, explanation) works
+        out = Explanation(x=x, edge_index=edge_index, edge_mask=edge_mask)
+        out.batch = batch
+        if edge_attr is not None:
+            out.edge_attr = edge_attr
+        out.target = torch.tensor([pred_class], device=x.device, dtype=torch.long)
+        out._model_args = ("batch", "edge_attr") if edge_attr is not None else ("batch",)
+        return out
+
+
+def _build_subgraphx(
+    model: torch.nn.Module,
+    *,
+    device: torch.device,
+    num_classes: int,
+    rollout: int = 10,
+    min_atoms: int = 5,
+    max_nodes: int = 10,
+    sample_num: int = 100,
+    verbose: bool = False,
+    **kwargs: Any,
+) -> _SubgraphXWrapper:
+    """Build SubgraphX (DIG) explainer for graph-level explanations."""
+    from dig.xgraph.method import SubgraphX
+
+    rollout = kwargs.get("subgraphx_rollout", rollout)
+    max_nodes = kwargs.get("subgraphx_max_nodes", max_nodes)
+    sample_num = kwargs.get("subgraphx_sample_num", sample_num)
+    adapter = _GINEAdapterForDIG(model)
+    adapter.to(device)
+    dig_explainer = SubgraphX(
+        adapter,
+        num_classes=num_classes,
+        device=device,
+        explain_graph=True,
+        rollout=rollout,
+        min_atoms=min_atoms,
+        sample_num=sample_num,
+        verbose=verbose,
+    )
+    return _SubgraphXWrapper(dig_explainer, model, num_classes, max_nodes=max_nodes)
 
 
 def _build_gnn_explainer(
@@ -134,47 +222,6 @@ def _build_gnn_explainer(
             task_level="graph",
             return_type="raw",
         ),
-    )
-
-
-def _build_subgraphx(
-    model: torch.nn.Module,
-    *,
-    device: torch.device,
-    num_classes: int = 3,
-    rollout: int = 20,
-    min_atoms: int = 5,
-    max_nodes: int = 5,
-    c_puct: float = 10.0,
-    **kwargs: Any,
-) -> _SubgraphXWrapper:
-    """Build SubgraphX explainer (DIG) for graph-level explanations; returns wrapper with .model for fidelity."""
-    try:
-        from dig.xgraph.method import SubgraphX
-    except ImportError as e:
-        raise ImportError(
-            "SubgraphX requires the DIG library. Install with: pip install dive-into-graphs"
-        ) from e
-
-    adapter = _GINEAdapterForDIG(model)
-    adapter.to(device)
-    dig_explainer = SubgraphX(
-        model=adapter,
-        num_classes=num_classes,
-        device=device,
-        explain_graph=True,
-        rollout=rollout,
-        min_atoms=min_atoms,
-        reward_method="mc_l_shapley",
-        subgraph_building_method="zero_filling",
-        save_dir=None,
-        vis=False,
-    )
-    return _SubgraphXWrapper(
-        dig_subgraphx=dig_explainer,
-        adapter=adapter,
-        original_model=model,
-        max_nodes=max_nodes,
     )
 
 

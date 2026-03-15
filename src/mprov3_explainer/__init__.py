@@ -5,7 +5,6 @@ __version__ = "0.1.0"
 from mprov3_explainer.device import get_device
 from mprov3_explainer.explainers import (
     AVAILABLE_EXPLAINERS,
-    DEFAULT_EXPLAINER,
     get_builder,
     validate_explainer,
 )
@@ -33,7 +32,6 @@ __all__ = [
     "get_device",
     "__version__",
     "AVAILABLE_EXPLAINERS",
-    "DEFAULT_EXPLAINER",
     "get_builder",
     "validate_explainer",
     "explanations_run_dir",
