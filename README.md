@@ -1,13 +1,13 @@
 # mprov3-explainer
 
-MPro-GINE Explainer – PyTorch Geometric pipeline for graph-level explanations of the trained GINE classifier. Loads the model and dataset from **gnn_gine_mprov3/results**, uses a pluggable **explainer registry** (default: all **available explainers**), and follows the **common representation** from *"Explaining the Explainers in Graph Neural Networks: a Comparative Study"* (Longa et al.): **(1) explanation masks generation** and **(2) preprocessing** (Conversion, Filtering, Normalization) applied to any explainer output before metrics.
+MPro-GINE Explainer – PyTorch Geometric pipeline for graph-level explanations of the trained GINE classifier. Loads the model and dataset from **mprov3_gine/results**, uses a pluggable **explainer registry** (default: all **available explainers**), and follows the **common representation** from *"Explaining the Explainers in Graph Neural Networks: a Comparative Study"* (Longa et al.): **(1) explanation masks generation** and **(2) preprocessing** (Conversion, Filtering, Normalization) applied to any explainer output before metrics.
 
 Outputs are written under **`results/<explanations|visualizations>/<timestamp>/<explainer>/`** so one run can produce results for multiple explainers under the same timestamp.
 
 ## Flow
 
 1. **Resolve paths** – From `results_root`, resolve latest `trainings/<timestamp>/best_gnn.pt` and `datasets/<timestamp>/` (contains `data.pt`). Splits (train/val/test) are read from `data_root/Splits/`.
-2. **Load model** – Build `MProGNN` via `GineConfig` (same as training), load state dict from `best_gnn.pt`, set to eval.
+2. **Load model** – Instantiate `MProGNN` with the same hyperparameters as training (defaults from `mprov3_gine_explainer_defaults` / CLI), load state dict from `best_gnn.pt`, set to eval.
 3. **Build Explainer** – For each chosen explainer, the registry provides a builder (PyG `Explainer` for GNNExplainer).
 4. **Phase 1 – Masks generation** – For each graph: call explainer → raw `Explanation` (edge_mask, optionally node_mask).
 5. **Phase 2 – Preprocessing** (optional, on by default):
@@ -19,10 +19,10 @@ Outputs are written under **`results/<explanations|visualizations>/<timestamp>/<
 
 ## Input
 
-- **results_root** (default: `../gnn_gine_mprov3/results` from the project root):
+- **results_root** (default: `../mprov3_gine/results` from the project root):
   - `trainings/<timestamp>/best_gnn.pt` – trained GINE checkpoint
   - `datasets/<timestamp>/data.pt` – PyG dataset; `pdb_order.txt` in the same folder is used for split indexing
-- **data_root** (default: from gnn_gine_mprov3 config) – path to the raw MPro snapshot containing `Splits/` (train/val/test PDB ID lists)
+- **data_root** (default: from mprov3_gine config) – path to the raw MPro snapshot containing `Splits/` (train/val/test PDB ID lists)
 
 Model and split args (e.g. `--fold_index`, `--hidden`, `--num_layers`) must match the run that produced `best_gnn.pt`.
 
@@ -67,7 +67,7 @@ uv run python scripts/run_explanations.py --max_graphs 10
 
 ```bash
 uv run python scripts/run_explanations.py \
-  --results_root /path/to/gnn_gine_mprov3/results \
+  --results_root /path/to/mprov3_gine/results \
   --data_root /path/to/MPro_snapshot
 ```
 
@@ -103,7 +103,7 @@ Images require SDF files at `data_root/Ligand/Ligand_SDF/&lt;pdb_id&gt;_ligand.s
 - `--checkpoint` – checkpoint filename (default: `best_gnn.pt`)
 - `--fold_index`, `--num_folds` – which fold to use (must match training)
 - `--hidden`, `--num_layers`, `--dropout`, `--num_classes` – must match the trained model
-- `--explainer_epochs` – explainer optimization epochs per graph (default: 200; GNNExplainer)
+- `--explainer_epochs` – explainer optimization epochs per graph (default: `mprov3_gine_explainer_defaults.DEFAULT_GNN_EXPLAINER_EPOCHS`, currently 200; GNNExplainer)
 - **SubgraphX:** `--subgraphx_rollout` (default: 10), `--subgraphx_max_nodes` (default: 10), `--subgraphx_sample_num` (default: 100)
 - **Preprocessing (Longa et al.):** `--no_preprocessing` disable conversion/filtering/normalization; `--no_correct_class_only` include misclassified in averaging; `--min_mask_range` (default 1e-3) min mask range to keep; `--fidelity_valid_only` report mean fidelity only over valid instances
 

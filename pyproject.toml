@@ -16,7 +16,11 @@ dependencies = [
     "tqdm>=4.65.0",
     "rdkit>=2023.3.1,<2025",
     "dive-into-graphs",
+    "mprov3-gine-explainer-defaults",
 ]
+
+[tool.uv.sources]
+mprov3-gine-explainer-defaults = { path = "../mprov3_gine_explainer_defaults", editable = true }
 
 [tool.uv.extra-build-dependencies]
 torch-sparse = ["torch"]

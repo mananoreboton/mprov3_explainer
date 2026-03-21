@@ -8,6 +8,7 @@ from __future__ import annotations
 from typing import Any, Callable, Dict, Optional
 
 import torch
+from mprov3_gine_explainer_defaults import DEFAULT_EXPLANATION_TYPE, DEFAULT_MODEL_CONFIG
 from torch_geometric.explain import Explainer, Explanation
 from torch_geometric.explain.algorithm import GNNExplainer
 from torch_geometric.explain.algorithm.utils import clear_masks, set_masks
@@ -215,13 +216,9 @@ def _build_gnn_explainer(
     return Explainer(
         model=model,
         algorithm=GNNExplainer(epochs=epochs, lr=lr),
-        explanation_type="model",
+        explanation_type=DEFAULT_EXPLANATION_TYPE,
         edge_mask_type="object",
-        model_config=dict(
-            mode="multiclass_classification",
-            task_level="graph",
-            return_type="raw",
-        ),
+        model_config=dict(DEFAULT_MODEL_CONFIG),
     )
 
 

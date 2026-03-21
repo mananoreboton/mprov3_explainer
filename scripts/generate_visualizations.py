@@ -20,9 +20,18 @@ from pathlib import Path
 
 _SCRIPT_DIR = Path(__file__).resolve().parent
 _MPROV3_EXPLAINER_ROOT = _SCRIPT_DIR.parent
-_GNN_PROJECT_ROOT = _MPROV3_EXPLAINER_ROOT.parent / "gnn_gine_mprov3"
+_REPO_ROOT = _MPROV3_EXPLAINER_ROOT.parent
+_GNN_PROJECT_ROOT = _REPO_ROOT / "mprov3_gine"
 if _GNN_PROJECT_ROOT.exists() and str(_GNN_PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(_GNN_PROJECT_ROOT))
+
+from mprov3_gine_explainer_defaults import (
+    DEFAULT_MPRO_SNAPSHOT_DIR_NAME,
+    MPRO_LIGAND_DIR,
+    MPRO_LIGAND_SDF_SUBDIR,
+    RESULTS_DIR_NAME,
+    RESULTS_EXPLANATIONS,
+)
 
 from mprov3_explainer import (
     AVAILABLE_EXPLAINERS,
@@ -84,8 +93,8 @@ def main() -> None:
     for name in explainer_names:
         validate_explainer(name)
 
-    results_root = Path(args.results_root or _MPROV3_EXPLAINER_ROOT / "results")
-    explanations_base = results_root / "explanations"
+    results_root = Path(args.results_root or _MPROV3_EXPLAINER_ROOT / RESULTS_DIR_NAME)
+    explanations_base = results_root / RESULTS_EXPLANATIONS
     if not explanations_base.exists():
         raise FileNotFoundError(
             f"Explanations folder not found: {explanations_base}. Run run_explanations.py first."
@@ -107,11 +116,10 @@ def main() -> None:
     if args.data_root is not None:
         data_root = Path(args.data_root)
     else:
-        from config import DEFAULT_DATA_ROOT
-        data_root = Path(DEFAULT_DATA_ROOT)
+        data_root = _REPO_ROOT / DEFAULT_MPRO_SNAPSHOT_DIR_NAME
     if not data_root.exists():
         raise FileNotFoundError(f"Data root not found: {data_root}")
-    sdf_dir = data_root / "Ligand" / "Ligand_SDF"
+    sdf_dir = data_root / MPRO_LIGAND_DIR / MPRO_LIGAND_SDF_SUBDIR
     if not sdf_dir.exists():
         raise FileNotFoundError(f"SDF directory not found: {sdf_dir}")
 

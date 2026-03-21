@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Run explainer(s) on the trained GINE: load model and dataset from gnn_gine_mprov3/results,
+Run explainer(s) on the trained GINE: load model and dataset from mprov3_gine/results,
 generate graph-level explanations, compute fidelity (and AUROC when ground truth is available).
 Outputs go to results/explanations/<timestamp>/<explainer>/.
 Usage:
@@ -17,14 +17,32 @@ import json
 import sys
 from pathlib import Path
 
-# Add gnn_gine_mprov3 to path so we can import model, loaders, config (before other local imports that need it)
+# Add mprov3_gine to path so we can import model, loaders, config (before other local imports that need it)
 _SCRIPT_DIR = Path(__file__).resolve().parent
 _MPROV3_EXPLAINER_ROOT = _SCRIPT_DIR.parent
-_GNN_PROJECT_ROOT = _MPROV3_EXPLAINER_ROOT.parent / "gnn_gine_mprov3"
+_REPO_ROOT = _MPROV3_EXPLAINER_ROOT.parent
+_GNN_PROJECT_ROOT = _REPO_ROOT / "mprov3_gine"
 if _GNN_PROJECT_ROOT.exists() and str(_GNN_PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(_GNN_PROJECT_ROOT))
 
 import torch
+from mprov3_gine_explainer_defaults import (
+    DEFAULT_DROPOUT,
+    DEFAULT_EDGE_DIM,
+    DEFAULT_GNN_EXPLAINER_EPOCHS,
+    DEFAULT_HIDDEN_CHANNELS,
+    DEFAULT_IN_CHANNELS,
+    DEFAULT_MPRO_SNAPSHOT_DIR_NAME,
+    DEFAULT_NUM_LAYERS,
+    DEFAULT_OUT_CLASSES,
+    DEFAULT_POOL,
+    DEFAULT_TEST_SPLIT_FILE,
+    DEFAULT_TRAIN_SPLIT_FILE,
+    DEFAULT_TRAINING_CHECKPOINT_FILENAME,
+    DEFAULT_VAL_SPLIT_FILE,
+    RESULTS_DATASETS,
+    RESULTS_DIR_NAME,
+)
 
 from mprov3_explainer import (
     AVAILABLE_EXPLAINERS,
@@ -41,7 +59,7 @@ from mprov3_explainer import (
 
 def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Run explainer(s) on trained GINE; use data from gnn_gine_mprov3/results.",
+        description="Run explainer(s) on trained GINE; use data from mprov3_gine/results.",
     )
     parser.add_argument(
         "--explainer",
@@ -60,7 +78,7 @@ def _parse_args() -> argparse.Namespace:
         "--results_root",
         type=str,
         default=None,
-        help="Path to gnn_gine_mprov3/results (default: ../gnn_gine_mprov3/results from project root).",
+        help="Path to mprov3_gine/results (default: ../mprov3_gine/results from project root).",
     )
     parser.add_argument(
         "--data_root",
@@ -71,26 +89,26 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--checkpoint",
         type=str,
-        default="best_gnn.pt",
-        help="Checkpoint filename (default: best_gnn.pt).",
+        default=DEFAULT_TRAINING_CHECKPOINT_FILENAME,
+        help=f"Checkpoint filename (default: {DEFAULT_TRAINING_CHECKPOINT_FILENAME}).",
     )
     parser.add_argument(
         "--train_split_file",
         type=str,
-        default="train_index_folder.txt",
-        help="Train split file in Splits/.",
+        default=DEFAULT_TRAIN_SPLIT_FILE,
+        help=f"Train split file in Splits/ (default: {DEFAULT_TRAIN_SPLIT_FILE}).",
     )
     parser.add_argument(
         "--val_split_file",
         type=str,
-        default="valid_index_folder.txt",
-        help="Val split file in Splits/.",
+        default=DEFAULT_VAL_SPLIT_FILE,
+        help=f"Val split file in Splits/ (default: {DEFAULT_VAL_SPLIT_FILE}).",
     )
     parser.add_argument(
         "--test_split_file",
         type=str,
-        default="test_index_folder.txt",
-        help="Test split file in Splits/.",
+        default=DEFAULT_TEST_SPLIT_FILE,
+        help=f"Test split file in Splits/ (default: {DEFAULT_TEST_SPLIT_FILE}).",
     )
     parser.add_argument("--num_folds", type=int, default=5, help="Number of folds.")
     parser.add_argument("--fold_index", type=int, default=0, help="Fold to use (0 .. num_folds-1).")
@@ -100,14 +118,34 @@ def _parse_args() -> argparse.Namespace:
         default=1,
         help="Loader batch size (1 recommended for explanation).",
     )
-    parser.add_argument("--hidden", type=int, default=64, help="Must match trained model.")
-    parser.add_argument("--num_layers", type=int, default=3, help="Must match trained model.")
-    parser.add_argument("--dropout", type=float, default=0.2, help="Must match trained model.")
-    parser.add_argument("--num_classes", type=int, default=3, help="Number of classes.")
+    parser.add_argument(
+        "--hidden",
+        type=int,
+        default=DEFAULT_HIDDEN_CHANNELS,
+        help="Must match trained model.",
+    )
+    parser.add_argument(
+        "--num_layers",
+        type=int,
+        default=DEFAULT_NUM_LAYERS,
+        help="Must match trained model.",
+    )
+    parser.add_argument(
+        "--dropout",
+        type=float,
+        default=DEFAULT_DROPOUT,
+        help="Must match trained model.",
+    )
+    parser.add_argument(
+        "--num_classes",
+        type=int,
+        default=DEFAULT_OUT_CLASSES,
+        help="Number of classes.",
+    )
     parser.add_argument(
         "--explainer_epochs",
         type=int,
-        default=200,
+        default=DEFAULT_GNN_EXPLAINER_EPOCHS,
         help="Explainer optimization epochs per graph (e.g. GNNExplainer).",
     )
     parser.add_argument(
@@ -179,7 +217,7 @@ def main() -> None:
     if args.results_root is not None:
         results_root = Path(args.results_root)
     else:
-        results_root = _GNN_PROJECT_ROOT / "results"
+        results_root = _GNN_PROJECT_ROOT / RESULTS_DIR_NAME
     if not results_root.exists():
         raise FileNotFoundError(f"Results root not found: {results_root}")
 
@@ -187,19 +225,18 @@ def main() -> None:
     if args.data_root is not None:
         data_root = Path(args.data_root)
     else:
-        from config import DEFAULT_DATA_ROOT
-        data_root = Path(DEFAULT_DATA_ROOT)
+        data_root = _REPO_ROOT / DEFAULT_MPRO_SNAPSHOT_DIR_NAME
     if not data_root.exists():
         raise FileNotFoundError(f"Data root not found: {data_root}")
 
     checkpoint_path = resolve_checkpoint_path(results_root, args.checkpoint)
     dataset_dir = resolve_dataset_dir(results_root)
     dataset_name = dataset_dir.name
-    dataset_base = results_root / "datasets"
+    dataset_base = results_root / RESULTS_DATASETS
 
     from config import SplitConfig
-    from gine_config import GineConfig
     from loaders import create_data_loaders
+    from model import MProGNN
 
     split_config = SplitConfig(
         train_file=args.train_split_file,
@@ -209,14 +246,6 @@ def main() -> None:
         fold_index=args.fold_index,
         dataset_name=dataset_name,
     )
-    gine_config = GineConfig(
-        in_channels=4,
-        hidden_channels=args.hidden,
-        num_layers=args.num_layers,
-        dropout=args.dropout,
-        out_classes=args.num_classes,
-    )
-
     _, _, test_loader = create_data_loaders(
         dataset_base,
         data_root,
@@ -225,13 +254,21 @@ def main() -> None:
     )
 
     device = get_device()
-    model = gine_config.build().to(device)
+    model = MProGNN(
+        in_channels=DEFAULT_IN_CHANNELS,
+        hidden_channels=args.hidden,
+        num_layers=args.num_layers,
+        dropout=args.dropout,
+        out_classes=args.num_classes,
+        pool=DEFAULT_POOL,
+        edge_dim=DEFAULT_EDGE_DIM,
+    ).to(device)
     model.load_state_dict(
         torch.load(checkpoint_path, map_location=device, weights_only=False)
     )
     model.eval()
 
-    explainer_results_root = _MPROV3_EXPLAINER_ROOT / "results"
+    explainer_results_root = _MPROV3_EXPLAINER_ROOT / RESULTS_DIR_NAME
     ts = run_timestamp()
 
     explainer_kwargs = {

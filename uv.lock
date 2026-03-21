@@ -1377,6 +1377,7 @@ version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "dive-into-graphs" },
+    { name = "mprov3-gine-explainer-defaults" },
     { name = "numpy" },
     { name = "pandas", version = "2.3.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11' or python_full_version >= '3.14'" },
     { name = "pandas", version = "3.0.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11' and python_full_version < '3.14'" },
@@ -1394,6 +1395,7 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "dive-into-graphs" },
+    { name = "mprov3-gine-explainer-defaults", editable = "../mprov3_gine_explainer_defaults" },
     { name = "numpy", specifier = ">=1.23.0,<2.0" },
     { name = "pandas", specifier = ">=1.5.0" },
     { name = "rdkit", specifier = ">=2023.3.1,<2025" },
@@ -1405,6 +1407,11 @@ requires-dist = [
     { name = "torchvision", specifier = ">=0.15.0" },
     { name = "tqdm", specifier = ">=4.65.0" },
 ]
+
+[[package]]
+name = "mprov3-gine-explainer-defaults"
+version = "0.1.0"
+source = { editable = "../mprov3_gine_explainer_defaults" }
 
 [[package]]
 name = "multidict"
